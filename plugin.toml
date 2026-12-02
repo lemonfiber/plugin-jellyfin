@@ -43,6 +43,7 @@ listens     = 8096
 user_mode   = "uid"
 native      = "jellyfin"
 replaces    = "jellyfin"
+shape       = "render"
 
 [[service.mount]]
 from = "cache"
