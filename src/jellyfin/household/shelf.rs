@@ -1,4 +1,4 @@
-use super::super::item::{ItemResource, ItemsResource};
+use super::super::item::{ItemResource, ItemsResource, LISTED};
 use super::{item_type, Jellyfin, Kind, Method};
 use lemonfiber_ports::service::{Failure, Item};
 
@@ -25,6 +25,6 @@ fn asked(member: Option<&str>, most: u32) -> String {
     let whose = member.map_or_else(String::new, |member| format!("/Users/{member}"));
     format!(
         "{whose}/Items?Recursive=true&IncludeItemTypes={kinds}\
-         &SortBy=DateCreated&SortOrder=Descending&Limit={most}"
+         &SortBy=DateCreated&SortOrder=Descending&Limit={most}&Fields={LISTED}"
     )
 }
