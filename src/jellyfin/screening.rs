@@ -45,8 +45,6 @@ struct DetailResource {
     certificate: Option<String>,
     #[serde(rename = "PremiereDate", default)]
     premiered: Option<String>,
-    #[serde(rename = "IndexNumber", default)]
-    number: Option<u32>,
     #[serde(rename = "SeasonId", default)]
     season: Option<String>,
     #[serde(rename = "UserData", default)]
@@ -283,12 +281,42 @@ async fn titled_as(
     let detail: DetailResource = jellyfin
         .endpoint
         .decode(&response, "what the title is could not be read")?;
-    let seasons = if detail.item.is_a_series() {
-        seasons(jellyfin, member, id).await?
-    } else {
-        Vec::new()
+    if detail.item.is_a_series() {
+        let reference = detail.item.series_reference();
+        let seasons = seasons(jellyfin, member, id, reference).await?;
+        return Ok(Some(detail.titled(seasons)));
+    }
+    if !detail.item.is_an_episode() {
+        return Ok(Some(detail.titled(Vec::new())));
+    }
+    let reference = match detail.item.series.as_deref().and_then(Id::of) {
+        Some(series) => series_reference(jellyfin, member, series).await?,
+        None => None,
     };
-    Ok(Some(detail.titled(seasons)))
+    let mut titled = detail.titled(Vec::new());
+    titled.item.reference = reference;
+    Ok(Some(titled))
+}
+
+async fn series_reference(
+    jellyfin: &Jellyfin,
+    member: Option<Id<'_>>,
+    series: Id<'_>,
+) -> Result<Option<i64>, Failure> {
+    let response = jellyfin
+        .as_admin(
+            Method::Get,
+            &format!("/Items/{series}{}", whose(member)),
+            None,
+        )
+        .await?;
+    if response.status == ABSENT {
+        return Ok(None);
+    }
+    let held: ItemResource = jellyfin
+        .endpoint
+        .decode(&response, "the episode's series could not be read")?;
+    Ok(held.series_reference())
 }
 
 async fn progress(
@@ -327,6 +355,7 @@ async fn seasons(
     jellyfin: &Jellyfin,
     member: Option<Id<'_>>,
     id: Id<'_>,
+    reference: Option<i64>,
 ) -> Result<Vec<SeasonDetail>, Failure> {
     let response = jellyfin
         .as_admin(
@@ -348,7 +377,7 @@ async fn seasons(
     let episodes: DetailsResource = jellyfin
         .endpoint
         .decode(&response, "the series' episodes could not be read")?;
-    Ok(grouped(listed.items, episodes.items))
+    Ok(grouped(listed.items, episodes.items, reference))
 }
 
 fn whose(member: Option<Id<'_>>) -> String {
@@ -357,10 +386,14 @@ fn whose(member: Option<Id<'_>>) -> String {
     })
 }
 
-fn grouped(seasons: Vec<DetailResource>, episodes: Vec<DetailResource>) -> Vec<SeasonDetail> {
+fn grouped(
+    seasons: Vec<DetailResource>,
+    episodes: Vec<DetailResource>,
+    reference: Option<i64>,
+) -> Vec<SeasonDetail> {
     let mut episodes: Vec<(Option<String>, EpisodeDetail)> = episodes
         .into_iter()
-        .map(|episode| (episode.season.clone(), episode.episode()))
+        .map(|episode| (episode.season.clone(), episode.episode(reference)))
         .collect();
     seasons
         .into_iter()
@@ -371,7 +404,7 @@ fn grouped(seasons: Vec<DetailResource>, episodes: Vec<DetailResource>) -> Vec<S
                 .partition(|(of, _)| of.as_deref() == Some(id.as_str()));
             episodes = rest;
             SeasonDetail {
-                number: season.number,
+                number: season.item.number,
                 name: season.item.item().title,
                 id,
                 episodes: within.into_iter().map(|(_, episode)| episode).collect(),
@@ -399,12 +432,15 @@ impl DetailResource {
         }
     }
 
-    fn episode(self) -> EpisodeDetail {
+    fn episode(self, reference: Option<i64>) -> EpisodeDetail {
+        let number = self.item.number;
+        let mut item = self.item.item();
+        item.reference = reference;
         EpisodeDetail {
-            number: self.number,
+            number,
             overview: self.overview,
             minutes: minutes(self.ticks),
-            item: self.item.item(),
+            item,
         }
     }
 
